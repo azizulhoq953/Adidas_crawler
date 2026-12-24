@@ -11,7 +11,11 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-var productPath = regexp.MustCompile(`/(?:products/)?([A-Z0-9]{6})(?:/|\.html)$`)
+var productPath = regexp.MustCompile(`/(?:products/|-/)?([A-Z0-9]{6})(?:/|\.html)(?:$|\?)`)
+
+func sameAdidasHost(host, entryHost string) bool {
+	return host == entryHost || strings.HasSuffix(host, ".adidas.jp") || host == "adidas.jp"
+}
 
 func awaitPromise(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }
 
@@ -50,7 +54,7 @@ func (c *Client) CollectURLs(ctx context.Context, want int) ([]string, error) {
 		var next []string
 		for _, l := range links {
 			u, err := url.Parse(l.Href)
-			if err != nil || u.Host != entry.Host {
+			if err != nil || !sameAdidasHost(u.Host, entry.Host) {
 				continue
 			}
 			u.Fragment = ""

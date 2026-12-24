@@ -35,7 +35,10 @@
 
   const grid = t => [...t.rows].map(r => [...r.cells].map(clean));
   const chart = section(/サイズ表|size (chart|guide)/i, 'table');
-  let tables = (chart ? [...chart.querySelectorAll('table')] : deep('table.sizeChartTable')).map(grid).filter(g => g.length);
+  let tables = (chart ? [...chart.querySelectorAll('table')] : deep('table')).filter(t =>
+    /胸囲|バスト|ウエスト|ヒップ|背丈|着丈|身丈|chest|bust|waist|hip|length/i.test(t.innerText)
+  ).map(grid).filter(g => g.length);
+  if (!tables.length) tables = deep('table.sizeChartTable').map(grid).filter(g => g.length);
   // Some layouts keep row labels in a separate one-column table: join them.
   if (tables.length === 2 && tables[0][0].length === 1 && tables[0].length === tables[1].length)
     tables = [tables[0].map((r, i) => r.concat(tables[1][i]))];
@@ -59,11 +62,17 @@
 
   let reviews = all('reviews').map(r => {
     const rating = r.querySelector('img[alt*="/"]');
+    const subEntries = [...r.querySelectorAll('.BVRRRatingEntry,[class*="RatingEntry" i]')].map(e => {
+      const label = clean(e.querySelector('.BVRRLabel,[class*="Label" i],dt'));
+      const number = clean(e.querySelector('.BVRRRatingNumber,[class*="RatingNumber" i],dd')) ||
+        (e.querySelector('img[alt]')?.alt || '');
+      return label ? label + (number ? ': ' + number : '') : clean(e);
+    }).filter(Boolean);
     return {
       date: one('reviewDate', r), title: one('reviewTitle', r), description: one('reviewText', r),
       rating: one('reviewRating', r) || (rating ? rating.alt : ''),
       reviewerId: one('reviewer', r),
-      subRatings: [...r.querySelectorAll('.BVRRRatingEntry')].map(clean).join(' | ')
+      subRatings: subEntries.join(' | ')
     };
   });
   if (!reviews.length) reviews = [].concat(prod.review || []).map(r => ({
@@ -75,12 +84,18 @@
   const price = yen(one('price')) || (offer.price ? '¥' + offer.price : '');
   const original = yen(one('originalPrice'));
   const bread = texts('breadcrumb');
+  const category = one('category') || prod.category ||
+    (bread.length ? bread[bread.length - 1] : '');
+  const keywordEls = uniq(texts('keywords').concat(
+    [...document.querySelectorAll('meta[name="keywords" i]')].map(e => e.content).join(',').split(',')
+  ).map(x => x.trim()).filter(Boolean));
+  const ldKeywords = [].concat(prod.keywords || []).map(String).join(',').split(',').map(x => x.trim()).filter(Boolean);
 
   return {
     url: location.href,
     number: code(location.pathname) || prod.sku || '',
     name: one('name') || prod.name || '',
-    category: one('category') || prod.category || '',
+    category,
     breadcrumb: bread.length ? bread : (crumbs?.itemListElement || []).map(x => x.name || x.item?.name),
     price, originalPrice: original, onSale: !!original && original !== price,
     imageUrls: uniq(all('images').map(img).concat([].concat(prod.image || []))),
@@ -100,10 +115,11 @@
     reviewCount: (one('reviewCount').match(/\d+/) || [String(agg.reviewCount ?? '')])[0],
     recommendRate: (one('recommendRate').match(/\d+\s?%?/) || [''])[0],
     subRatings: all('subRatings').filter(e => !e.closest('.BVRRContentReview')).map(e => ({
-      label: clean(e.querySelector('.BVRRLabel')) || clean(e),
-      score: e.querySelector('img[alt]')?.alt || clean(e.querySelector('.BVRRRatingNumber'))
+      label: clean(e.querySelector('.BVRRLabel,[class*="Label" i],dt')) || clean(e),
+      score: e.querySelector('img[alt]')?.alt ||
+        clean(e.querySelector('.BVRRRatingNumber,[class*="RatingNumber" i],dd'))
     })),
     reviews,
-    keywords: uniq(texts('keywords'))
+    keywords: uniq(keywordEls.concat(ldKeywords))
   };
 })

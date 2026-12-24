@@ -2,7 +2,7 @@
 
 Collects men's products from adidas Japan into a four-sheet Excel workbook.
 
-**Status:** tested end to end against a mock shop only. The CSS selectors have **not** been verified on the live site; calibrate them first (below).
+**Status:** static unit tests pass. Live verification is currently blocked by HTTP 403/robots responses from this network; the selectors still require calibration before a 250-product run can be claimed successful.
 
 ## Setup and run
 Needs Go 1.22+ and Google Chrome or Chromium.
