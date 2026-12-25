@@ -2,10 +2,10 @@
 
 Collects men's products from adidas Japan into a four-sheet Excel workbook.
 
-**Status:** static unit tests pass. Live verification is currently blocked by HTTP 403/robots responses from this network; the selectors still require calibration before a 250-product run can be claimed successful.
+**Status:** automated unit tests cover path handling and workbook structure. Live verification is currently blocked by HTTP 403 responses from this network; do not report a 250-product result until an authorized run completes successfully.
 
 ## Setup and run
-Needs Go 1.22+ and Google Chrome or Chromium.
+Needs Go 1.23+ and Google Chrome or Chromium.
 
     go mod tidy        # creates go.sum
     go test ./...
@@ -36,6 +36,13 @@ After the calibration run, check the `Missing_Fields` column. For each gap, find
 | User_Reviews | one per review | Product_Number |
 
 The long size chart format keeps any number of sizes and measurements without changing columns.
+
+## Submission checklist
+- Run the crawler with `-limit=250 -workers=5`.
+- Keep the final workbook at `output/adidas_mens_products.xlsx`.
+- Submit both the workbook and the GitHub source repository.
+- Review `Missing_Fields` and all secondary sheets before submission.
+- The workbook intentionally separates size-chart rows and reviews instead of storing them as fragile free-text blobs.
 
 ## Responsible use
 The crawler checks `robots.txt`, rate-limits itself and does not try to get around bot protection or CAPTCHAs. If the site blocks it, stop and check the site's terms or ask whoever set the assessment. Reviews contain user nicknames, so don't publish the output.

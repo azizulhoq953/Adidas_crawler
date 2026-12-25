@@ -71,8 +71,11 @@ func run(c config.Config, log *slog.Logger) error {
 
 		// Extra candidates cover failures and dead links.
 		urls, err := client.CollectURLs(ctx, c.Limit+c.Limit/4)
-		if len(urls) == 0 {
+		if err != nil {
 			return err
+		}
+		if len(urls) == 0 {
+			return errors.New("no product URLs found")
 		}
 		if err := os.MkdirAll(filepath.Dir(c.Checkpoint), 0o755); err != nil {
 			return err

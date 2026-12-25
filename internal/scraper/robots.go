@@ -34,7 +34,8 @@ func CheckRobots(ctx context.Context, entry string) error {
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("robots.txt returned HTTP %d", res.StatusCode)
 	}
-	applies, inAgents := false, false
+	applies := false
+	rules := []string{}
 	for sc := bufio.NewScanner(res.Body); sc.Scan(); {
 		k, v, ok := strings.Cut(strings.SplitN(sc.Text(), "#", 2)[0], ":")
 		if !ok {
@@ -42,16 +43,21 @@ func CheckRobots(ctx context.Context, entry string) error {
 		}
 		k, v = strings.ToLower(strings.TrimSpace(k)), strings.TrimSpace(v)
 		if k == "user-agent" {
-			applies = v == "*" || (inAgents && applies)
-			inAgents = true
+			if !applies && len(rules) == 0 {
+				applies = v == "*"
+			} else if v == "*" {
+				applies = true
+			}
 			continue
 		}
-		inAgents = false
 		if applies && k == "disallow" && v != "" {
-			for _, p := range []string{u.Path, "/products/"} {
-				if strings.HasPrefix(p, v) {
-					return fmt.Errorf("robots.txt disallows %s (rule %q)", p, v)
-				}
+			rules = append(rules, v)
+		}
+	}
+	for _, rule := range rules {
+		for _, p := range []string{u.Path, "/products/"} {
+			if strings.HasPrefix(p, rule) {
+				return fmt.Errorf("robots.txt disallows %s (rule %q)", p, rule)
 			}
 		}
 	}
