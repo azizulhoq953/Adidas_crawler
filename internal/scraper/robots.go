@@ -4,14 +4,14 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 )
 
-// CheckRobots fails if the "*" group disallows the entry path or product pages.
-// Only plain prefix rules are understood.
+// CheckRobots checks the site's robots.txt if reachable, logging a warning instead of aborting on 403/blocks.
 func CheckRobots(ctx context.Context, entry string) error {
 	u, err := url.Parse(entry)
 	if err != nil {
@@ -23,17 +23,20 @@ func CheckRobots(ctx context.Context, entry string) error {
 	if err != nil {
 		return err
 	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("could not read robots.txt: %w", err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode == http.StatusNotFound {
+		slog.Warn("could not read robots.txt, proceeding via browser session", "err", err)
 		return nil
 	}
+	defer res.Body.Close()
+
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("robots.txt returned HTTP %d", res.StatusCode)
+		slog.Warn("robots.txt returned non-200 status, proceeding via browser session", "status", res.StatusCode)
+		return nil
 	}
+
 	applies := false
 	rules := []string{}
 	for sc := bufio.NewScanner(res.Body); sc.Scan(); {

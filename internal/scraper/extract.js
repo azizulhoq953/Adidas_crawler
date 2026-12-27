@@ -1,5 +1,4 @@
 ((S) => {
-  // Query that also pierces shadow roots (used by review widgets).
   const deep = (sel, root = document) => {
     const out = [...root.querySelectorAll(sel)];
     for (const el of root.querySelectorAll('*')) if (el.shadowRoot) out.push(...deep(sel, el.shadowRoot));
@@ -23,27 +22,100 @@
   const offer = [].concat(prod.offers || [])[0] || {};
   const agg = prod.aggregateRating || {};
 
-  // Smallest container around a heading that also holds what we need.
   const section = (re, need) => {
-    for (const h of deep('h1,h2,h3,h4,h5,p,span,div,button')) {
-      if (h.children.length > 2 || !re.test(clean(h)) || clean(h).length > 60) continue;
+    for (const h of deep('h1,h2,h3,h4,h5,p,span,div,button,summary')) {
+      if (h.children.length > 3 || !re.test(clean(h)) || clean(h).length > 60) continue;
       let n = h;
-      for (let i = 0; i < 4 && n; i++, n = n.parentElement) if (n.querySelector(need)) return n;
+      for (let i = 0; i < 5 && n; i++, n = n.parentElement) if (!need || n.querySelector(need)) return n;
     }
     return null;
   };
 
+  // Helper to get content inside an accordion button's panel
+  const accordionContent = (titleRe) => {
+    const btns = [...document.querySelectorAll('[data-testid="accordion"] button, button[aria-expanded]')];
+    for (const b of btns) {
+      if (titleRe.test(clean(b))) {
+        const panelId = b.getAttribute('aria-controls');
+        if (panelId) {
+          const panel = document.getElementById(panelId);
+          if (panel) return panel;
+        }
+        if (b.parentElement && b.parentElement.nextElementSibling) {
+          return b.parentElement.nextElementSibling;
+        }
+        if (b.nextElementSibling) {
+          return b.nextElementSibling;
+        }
+      }
+    }
+    return null;
+  };
+
+  // 1. Breadcrumb & Category
+  let bread = texts('breadcrumb');
+  if (!bread.length && crumbs?.itemListElement) {
+    bread = crumbs.itemListElement.map(x => x.name || x.item?.name).filter(Boolean);
+  }
+  if (!bread.length) {
+    bread = uniq([...document.querySelectorAll('nav a, ol li a')].map(clean).filter(t => t && t.length < 40 && !/カート|ログイン|検索|ヘルプ|ホーム|戻る/.test(t)));
+  }
+  const purpose = clean(document.querySelector('[data-testid="product-purpose-summary"]'));
+  const category = one('category') || purpose || prod.category || (bread.length > 1 ? bread[bread.length - 1] : (bread[0] || ''));
+
+  // 2. Available Sizes
+  let sizes = uniq(texts('sizes'));
+  if (!sizes.length) {
+    const buyRoot = document.querySelector('[data-testid="buy-section"]') || document;
+    sizes = uniq([...buyRoot.querySelectorAll('button:not([disabled])')]
+      .map(clean)
+      .filter(t => /^(\d{2}(\.\d)?\s?cm|2XS|XS|S|M|L|XL|2XL|3XL|4XL|J\/[A-Z0-9]+|FREE|ONE SIZE)$/i.test(t)));
+  }
+
+  // 3. Size Sense / Fit feedback
+  const sense = all('sizeSense')[0];
+  let sizeSense = sense ? (sense.getAttribute('aria-label') || clean(sense) || (sense.className.match(/marker_(\d+(_\d+)?)/) || [,''])[1].replace('_', '.')) : '';
+  if (!sizeSense) {
+    const fitSec = section(/サイズ感|フィット感|小さめ.*大きめ/i);
+    if (fitSec) {
+      const meter = fitSec.querySelector('[aria-valuenow], [aria-label*="/"], [style*="left:"], [style*="width:"]');
+      sizeSense = meter ? (meter.getAttribute('aria-valuenow') || meter.getAttribute('aria-label') || meter.getAttribute('style') || '') : clean(fitSec).slice(0, 80);
+    }
+  }
+
+  // 4. Description & Specifications (from "説明" and "詳細" accordions)
+  let descTitle = one('descTitle');
+  let description = one('description') || prod.description || '';
+  let bullets = texts('bullets');
+
+  const descPanel = accordionContent(/^説明$|商品説明/);
+  if (descPanel) {
+    if (!descTitle) descTitle = clean(descPanel.querySelector('h2, h3, h4, strong'));
+    if (!description) {
+      const ps = [...descPanel.querySelectorAll('p')].map(clean).filter(t => t.length > 10);
+      description = ps.length ? ps.join('\n') : clean(descPanel).replace(descTitle, '').trim();
+    }
+  }
+  const specPanel = accordionContent(/^詳細$|仕様/);
+  if (specPanel && !bullets.length) {
+    bullets = uniq([...specPanel.querySelectorAll('li')].map(clean).filter(Boolean));
+  }
+
+  // 5. Size Chart Tables
   const grid = t => [...t.rows].map(r => [...r.cells].map(clean));
   const chart = section(/サイズ表|size (chart|guide)/i, 'table');
   let tables = (chart ? [...chart.querySelectorAll('table')] : deep('table')).filter(t =>
-    /胸囲|バスト|ウエスト|ヒップ|背丈|着丈|身丈|chest|bust|waist|hip|length/i.test(t.innerText)
+    /胸囲|バスト|ウエスト|ヒップ|背丈|着丈|身丈|足長|サイズ|chest|bust|waist|hip|length|2XS|XS|S|M|L|XL|22\.0|25\.0/i.test(t.innerText)
   ).map(grid).filter(g => g.length);
   if (!tables.length) tables = deep('table.sizeChartTable').map(grid).filter(g => g.length);
-  // Some layouts keep row labels in a separate one-column table: join them.
   if (tables.length === 2 && tables[0][0].length === 1 && tables[0].length === tables[1].length)
     tables = [tables[0].map((r, i) => r.concat(tables[1][i]))];
 
+  // 6. Coordinated Products
   let co = all('coordinateItems');
+  if (!co.length) {
+    co = [...document.querySelectorAll('[data-testid="style-card"], [data-testid="styles-carousel"] a[href]')];
+  }
   if (!co.length) {
     const s = section(/コーディネート|complete the (look|coordination)/i, 'a[href] img');
     co = s ? [...s.querySelectorAll('a[href]')].filter(a => a.querySelector('img')) : [];
@@ -60,6 +132,10 @@
     };
   }).filter(c => c.name || c.url || c.imageUrl);
 
+  // 7. Reviews & Ratings
+  const ratingBtn = clean(document.querySelector('[data-testid="rating-stars-button"]'));
+  const ratingMatch = ratingBtn.match(/(\d+(?:\.\d+)?)\s*\((\d+)\)/);
+
   let reviews = all('reviews').map(r => {
     const rating = r.querySelector('img[alt*="/"]');
     const subEntries = [...r.querySelectorAll('.BVRRRatingEntry,[class*="RatingEntry" i]')].map(e => {
@@ -75,44 +151,68 @@
       subRatings: subEntries.join(' | ')
     };
   });
+  if (!reviews.length) {
+    const revPanel = accordionContent(/商品レビュー＆評価|レビュー/);
+    if (revPanel) {
+      const cards = [...revPanel.querySelectorAll('article, [class*="review-card" i], [class*="ReviewCard" i]')];
+      reviews = cards.map(c => {
+        const txt = clean(c);
+        const dateM = txt.match(/\d{4}[年\/\-]\d{1,2}[月\/\-]\d{1,2}日?/);
+        const starM = txt.match(/([1-5](?:\.\d)?)\s*(?:\/\s*5|つ星)/);
+        return {
+          date: clean(c.querySelector('time')) || (dateM ? dateM[0] : ''),
+          title: clean(c.querySelector('h3, h4, strong')),
+          description: clean(c.querySelector('p')) || txt.slice(0, 200),
+          rating: starM ? starM[1] : '',
+          reviewerId: clean(c.querySelector('[class*="author" i], [class*="user" i], [class*="nickname" i]')),
+          subRatings: ''
+        };
+      }).filter(r => r.description && r.description.length > 5);
+    }
+  }
   if (!reviews.length) reviews = [].concat(prod.review || []).map(r => ({
     date: r.datePublished || '', title: r.name || '', description: r.reviewBody || '',
     rating: String(r.reviewRating?.ratingValue ?? ''), reviewerId: r.author?.name || '', subRatings: ''
   }));
 
-  const sense = all('sizeSense')[0];
+  // 8. Keywords / Tags
+  const tagSec = section(/関連キーワード|タグ|キーワード/i, 'a[href]');
+  const tagLinks = tagSec ? [...tagSec.querySelectorAll('a[href]')].map(clean) : [];
+  const keywordEls = uniq(
+    texts('keywords')
+      .concat(tagLinks)
+      .concat([...document.querySelectorAll('meta[name="keywords" i]')].map(e => e.content).join(',').split(','))
+      .concat(bread)
+      .concat(purpose ? [purpose] : [])
+      .map(x => x.trim())
+      .filter(t => t && t.length < 40)
+  );
+  const ldKeywords = [].concat(prod.keywords || []).map(String).join(',').split(',').map(x => x.trim()).filter(Boolean);
+
   const price = yen(one('price')) || (offer.price ? '¥' + offer.price : '');
   const original = yen(one('originalPrice'));
-  const bread = texts('breadcrumb');
-  const category = one('category') || prod.category ||
-    (bread.length ? bread[bread.length - 1] : '');
-  const keywordEls = uniq(texts('keywords').concat(
-    [...document.querySelectorAll('meta[name="keywords" i]')].map(e => e.content).join(',').split(',')
-  ).map(x => x.trim()).filter(Boolean));
-  const ldKeywords = [].concat(prod.keywords || []).map(String).join(',').split(',').map(x => x.trim()).filter(Boolean);
 
   return {
     url: location.href,
     number: code(location.pathname) || prod.sku || '',
     name: one('name') || prod.name || '',
     category,
-    breadcrumb: bread.length ? bread : (crumbs?.itemListElement || []).map(x => x.name || x.item?.name),
+    breadcrumb: bread,
     price, originalPrice: original, onSale: !!original && original !== price,
     imageUrls: uniq(all('images').map(img).concat([].concat(prod.image || []))),
-    sizes: uniq(texts('sizes')),
-    // The fit slider often encodes its position only in a class name.
-    sizeSense: sense ? (sense.getAttribute('aria-label') || clean(sense) || (sense.className.match(/marker_(\d+(_\d+)?)/) || [,''])[1].replace('_', '.')) : '',
-    descTitle: one('descTitle'),
-    description: one('description') || prod.description || '',
-    bullets: texts('bullets'),
+    sizes,
+    sizeSense,
+    descTitle,
+    description,
+    bullets,
     functions: all('functions').map(f => {
       const n = clean(f.querySelector('h3,h4,h5,.item_title,strong'));
       return { name: n, description: clean(f).replace(n, '').trim() };
     }).filter(f => f.name),
     sizeTables: tables,
     coordinated,
-    rating: one('rating') || String(agg.ratingValue ?? ''),
-    reviewCount: (one('reviewCount').match(/\d+/) || [String(agg.reviewCount ?? '')])[0],
+    rating: one('rating') || (ratingMatch ? ratingMatch[1] : String(agg.ratingValue ?? '')),
+    reviewCount: (one('reviewCount').match(/\d+/) || [ratingMatch ? ratingMatch[2] : String(agg.reviewCount ?? '')])[0],
     recommendRate: (one('recommendRate').match(/\d+\s?%?/) || [''])[0],
     subRatings: all('subRatings').filter(e => !e.closest('.BVRRContentReview')).map(e => ({
       label: clean(e.querySelector('.BVRRLabel,[class*="Label" i],dt')) || clean(e),

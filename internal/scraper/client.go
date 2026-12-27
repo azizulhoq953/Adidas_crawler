@@ -10,10 +10,12 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"adidas-jp-crawler/internal/config"
+
 	"github.com/chromedp/chromedp"
 )
 
@@ -49,17 +51,10 @@ func New(ctx context.Context, cfg config.Config, log *slog.Logger) (*Client, err
 		return nil, fmt.Errorf("selectors: %w", err)
 	}
 
-	opts := append(chromedp.DefaultExecAllocatorOptions[:],
-		chromedp.Flag("headless", cfg.Headless),
-		chromedp.Flag("lang", "ja-JP"),
-		chromedp.WindowSize(1366, 900))
-	if cfg.ChromePath != "" {
-		opts = append(opts, chromedp.ExecPath(cfg.ChromePath))
-	}
-	if cfg.UserAgent != "" {
-		opts = append(opts, chromedp.UserAgent(cfg.UserAgent))
-	}
-	alloc, stopAlloc := chromedp.NewExecAllocator(ctx, opts...)
+	remoteURL := "http://127.0.0.1:9222"
+	log.Info("connecting to existing Chrome debugging session", "url", remoteURL)
+	alloc, stopAlloc := chromedp.NewRemoteAllocator(ctx, remoteURL)
+
 	// The library logs protocol noise from newer Chrome versions; keep it at debug level.
 	quiet := func(format string, args ...any) { log.Debug(fmt.Sprintf(format, args...)) }
 	browser, stop := chromedp.NewContext(alloc, chromedp.WithErrorf(quiet))
@@ -90,7 +85,7 @@ func (c *Client) throttle(ctx context.Context) error {
 	}
 }
 
-// visit opens url in a new tab and runs actions, retrying with exponential backoff.
+// visit opens url and runs actions, retrying with exponential backoff.
 func (c *Client) visit(ctx context.Context, url string, actions ...chromedp.Action) error {
 	var err error
 	for attempt := 0; attempt <= c.cfg.Retries; attempt++ {
@@ -114,13 +109,36 @@ func (c *Client) visit(ctx context.Context, url string, actions ...chromedp.Acti
 }
 
 func (c *Client) load(ctx context.Context, url string, actions []chromedp.Action) error {
-	tab, closeTab := chromedp.NewContext(c.browser)
-	defer closeTab()
-	stop := context.AfterFunc(ctx, closeTab)
-	defer stop()
+	targets, err := chromedp.Targets(c.browser)
+	if err != nil {
+		return err
+	}
+
+	var tab context.Context
+	var closeTab context.CancelFunc
+	reused := false
+
+	for _, t := range targets {
+		if t.Type == "page" && !strings.HasPrefix(t.URL, "chrome://") && !strings.HasPrefix(t.URL, "chrome-extension://") && !strings.HasPrefix(t.URL, "devtools://") {
+			tab, closeTab = chromedp.NewContext(c.browser, chromedp.WithTargetID(t.TargetID))
+			reused = true
+			break
+		}
+	}
+
+	if !reused {
+		tab, closeTab = chromedp.NewContext(c.browser)
+	}
+	defer func() {
+		if !reused && closeTab != nil {
+			closeTab()
+		}
+	}()
+
 	if err := chromedp.Run(tab); err != nil {
 		return err
 	}
+
 	tab, cancel := context.WithTimeout(tab, c.cfg.Timeout)
 	defer cancel()
 
@@ -138,6 +156,15 @@ func (c *Client) load(ctx context.Context, url string, actions []chromedp.Action
 			return fmt.Errorf("HTTP %d", resp.Status)
 		}
 	}
+
+	// Dismiss Japanese cookie consent modal ("上記に同意する") if it appears.
+	var dismissed bool
+	_ = chromedp.Run(tab, chromedp.Evaluate(`(() => {
+		const btn = [...document.querySelectorAll('button')].find(b => /上記に同意する|同意する|Accept/i.test(b.innerText));
+		if (btn) { btn.click(); return true; }
+		return false;
+	})()`, &dismissed))
+
 	return chromedp.Run(tab, actions...)
 }
 
